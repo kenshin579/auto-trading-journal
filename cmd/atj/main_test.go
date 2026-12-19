@@ -1,11 +1,13 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/kenshin579/auto-trading-journal/internal/model"
+	"github.com/kenshin579/auto-trading-journal/internal/stockcat"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/text/unicode/norm"
@@ -85,38 +87,39 @@ func TestScanCSVFiles_MissingDir(t *testing.T) {
 	assert.Nil(t, files)
 }
 
-type stubBizcat map[string][2]string
-
-func (s stubBizcat) Resolve(code, name string) (string, string) {
-	v, ok := s[code]
-	if !ok {
-		return "", ""
-	}
-	return v[0], v[1]
+type stubCategories struct {
+	byCode map[string]stockcat.Category
+	asked  []stockcat.Item
 }
 
-type stubForeign map[string][2]string
-
-func (s stubForeign) Resolve(ticker, currency string) (string, string) {
-	v, ok := s[ticker]
-	if !ok {
-		return "", ""
+func (s *stubCategories) Resolve(_ context.Context, items []stockcat.Item) []stockcat.Category {
+	s.asked = append(s.asked, items...)
+	out := make([]stockcat.Category, len(items))
+	for i, it := range items {
+		out[i] = s.byCode[it.Code]
 	}
-	return v[0], v[1]
+	return out
 }
 
 func TestEnrichSectors_DomesticAndForeign(t *testing.T) {
 	trades := []model.Trade{
-		{StockCode: "005930", Account: "미래에셋증권_국내계좌"},
-		{StockCode: "AAPL", Currency: "USD", Account: "미래에셋증권_해외계좌"},
-		{StockCode: "", Account: "미래에셋증권_국내계좌"}, // 코드 없음 → 미보강
+		{StockCode: "005930", StockName: "삼성전자", Currency: "KRW", Account: "미래에셋증권_국내계좌"},
+		{StockCode: "AAPL", StockName: "애플", Currency: "USD", Account: "미래에셋증권_해외계좌"},
+		{StockCode: "", Currency: "KRW", Account: "미래에셋증권_국내계좌"}, // 코드 없음 → 미보강
 	}
-	enrichSectors(trades,
-		stubBizcat{"005930": {"전기·전자", "반도체"}},
-		stubForeign{"AAPL": {"Technology", "Consumer Electronics"}})
-	assert.Equal(t, "전기·전자", trades[0].Sector) // 국내 KIS
+	res := &stubCategories{byCode: map[string]stockcat.Category{
+		"005930": {Sector: "전기·전자", Industry: "반도체"},
+		"AAPL":   {Sector: "Technology", Industry: "Consumer Electronics"},
+		"":       {Sector: "나오면 안 됨"},
+	}}
+	enrichSectors(context.Background(), trades, res)
+
+	assert.Equal(t, "전기·전자", trades[0].Sector)
 	assert.Equal(t, "반도체", trades[0].Industry)
-	assert.Equal(t, "Technology", trades[1].Sector) // 해외 FMP
+	assert.Equal(t, "Technology", trades[1].Sector)
 	assert.Equal(t, "Consumer Electronics", trades[1].Industry)
-	assert.Equal(t, "", trades[2].Sector) // 코드 없음
+	assert.Equal(t, "", trades[2].Sector)
+	// 해외는 증권사 한글 종목명 대신 moneyflow 의 영문 이름으로 ETF 를 분류하도록 이름을 넘기지 않는다.
+	assert.Equal(t, stockcat.Item{Code: "005930", Name: "삼성전자", Currency: "KRW"}, res.asked[0])
+	assert.Equal(t, stockcat.Item{Code: "AAPL", Currency: "USD"}, res.asked[1])
 }

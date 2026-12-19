@@ -39,7 +39,7 @@ func TestClassifyRules_ContainsIndexGuards(t *testing.T) {
 	}
 }
 
-// 입력이 영문 펀드명(FMP CompanyName)인 경우가 많으므로 영문 큐도 있어야 한다.
+// 입력이 영문 펀드명(미국 ETF)인 경우가 많으므로 영문 큐도 있어야 한다.
 func TestClassifyRules_ContainsEnglishCues(t *testing.T) {
 	for _, want := range []string{"Covered Call", "Equity Premium Income", "Dividend", "Growth", "Value", "Momentum", "Inverse", "Equal Weight"} {
 		assert.Contains(t, classifyRules, want)

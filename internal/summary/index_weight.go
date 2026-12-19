@@ -71,9 +71,9 @@ var etfBuckets = map[string]bucketAssignment{
 }
 
 // bucketOf 는 거래의 (섹터, 산업)으로 표시 그룹/버킷을 정한다.
-//   - 섹터가 비면 미분류(FMP 미커버/미지원 통화/키 없음).
+//   - 섹터가 비면 미분류(moneyflow 에도 설정에도 없는 종목, 조회 실패).
 //   - 섹터가 ETF 가 아니면 개별종목.
-//   - ETF 인데 산업이 taxonomy 밖이면(분류기 없을 때의 KIS 지수명·FMP 산업 폴백 등) 미분류 —
+//   - ETF 인데 산업이 taxonomy 밖이면(빈칸, 예전에 채운 지수명 등) 미분류 —
 //     임의로 테마에 넣지 않는다. 지수인지 아닌지 모르는 것을 아는 척하면 배분 판단이 틀어진다.
 //
 // 입력은 시트를 왕복해 온 값이라(ReadAllTrades) 캐시와 달리 사용자가 셀을 손으로 고쳐
@@ -142,7 +142,7 @@ const diagTopN = 5
 // logIndexWeightDiag 는 표에 안 나오는 신호를 경고로 남긴다.
 func logIndexWeightDiag(d indexWeightDiag) {
 	if len(d.unclassified) > 0 {
-		slog.Warn("지수 분류 미분류 종목 — OpenAI/FMP 키 또는 taxonomy 밖 카테고리 확인 필요",
+		slog.Warn("지수 분류 미분류 종목 — 거래 시트의 섹터/산업이 비었거나 taxonomy 밖이다",
 			"종목수", len(d.unclassified), "상위", diagNames(d.unclassified))
 	}
 	if len(d.oversold) > 0 {

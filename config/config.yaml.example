@@ -8,6 +8,18 @@ google_sheets:
 logging:
   level: INFO
 
+# 종목 섹터/산업을 물어볼 moneyflow 서버 (생략하면 아래 주소)
+moneyflow:
+  base_url: https://moneyflow.advenoh.pe.kr
+
+# moneyflow 에 없는 종목(국내·미국 밖)의 섹터/산업을 직접 적는다.
+# ETF 는 sector 를 ETF 로, industry 는 internal/etfclass 의 분류 중 하나로 적는다.
+stock_categories:
+  - code: "1489"  # NEXT FUNDS 닛케이225 고배당 50
+    currency: JPY
+    sector: ETF
+    industry: 배당
+
 # 처리 설정
 batch_size: 10
 empty_row_threshold: 100
