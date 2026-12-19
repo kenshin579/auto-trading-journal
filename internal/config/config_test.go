@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/kenshin579/auto-trading-journal/internal/stockcat"
 )
 
 func TestLoad_YAMLAndEnvOverride(t *testing.T) {
@@ -43,4 +45,17 @@ func TestLoad_AppliesDefaults(t *testing.T) {
 	require.Equal(t, "INFO", cfg.Logging.Level)
 	require.Equal(t, "gpt-4o-mini", cfg.OpenAI.Model)
 	require.Equal(t, "config/sector_cache.json", cfg.OpenAI.SectorCacheFile)
+	require.Equal(t, "https://moneyflow.advenoh.pe.kr", cfg.Moneyflow.BaseURL)
+	require.Empty(t, cfg.StockCategories)
+}
+
+// 저장소에 든 설정 파일의 stock_categories 가 실제로 쓸 수 있는 값인지 본다(ETF 산업 오타 등).
+func TestLoad_ShippedStockCategories(t *testing.T) {
+	for _, name := range []string{"config.yaml", "config.yaml.example"} {
+		cfg, err := Load(filepath.Join("..", "..", "config", name))
+		require.NoError(t, err)
+		require.Contains(t, cfg.StockCategories, stockcat.Override{Code: "1489", Currency: "JPY", Sector: "ETF", Industry: "배당"})
+		_, err = stockcat.New(nil, nil, cfg.StockCategories, filepath.Join(t.TempDir(), "cache.json"))
+		require.NoError(t, err)
+	}
 }

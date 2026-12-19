@@ -38,9 +38,9 @@ internal/
 │             (readCSVRows 가 CP949/UTF-8 네이티브 디코딩)
 ├── symbol   - KRX .mst → 종목코드 (fwf + cp949, 7일 캐시)
 ├── etfclass - ETF 라벨링 계약(섹터 판별자 + 고정 taxonomy + OpenAI 분류기). 국내/해외 공용
-├── bizcat   - KIS 업종 조회 → 국내 섹터/산업 (InquirePrice + SearchStockInfo, 영구 캐시) — 거래행 섹터/산업 열용
-├── fmpcat   - FMP 회사 프로필 → 해외 섹터/산업 (Company.Profile, 영구 캐시, 통화→거래소 접미사 US/JP) — 해외 거래행용
-├── sector   - OpenAI 섹터 분류 (go-openai, JSON 캐시) — 요약 "섹터별 투자비중"용 (bizcat과 별개)
+├── moneyflow - moneyflow API 클라이언트 (종목 분류 묶음 조회)
+├── stockcat - 거래행 섹터/산업 결정 (설정에 적은 값 → 캐시 → moneyflow, ETF 산업은 OpenAI)
+├── sector   - OpenAI 섹터 분류 (go-openai, JSON 캐시) — 요약 "섹터별 투자비중"용 (stockcat 과 별개)
 ├── sheets   - Google Sheets v4 래퍼 (값/포맷/색상/필터/차트 + 레이트리밋 재시도)
 ├── writer   - 시트 생성/중복필터/삽입 + ReadAllTrades
 └── summary  - 단일 "대시보드" 시트 (요약/지표/인사이트/추이/차트)
@@ -52,7 +52,7 @@ internal/
 2. **파서 감지**: CSV 헤더를 읽어 파서 자동 선택
 3. **파싱**: 증권사 형식에 맞춰 Trade 객체 리스트 생성
 4. **종목코드 보강**: 국내 거래 중 종목코드가 빈 항목을 KRX 마스터에서 조회해 채움
-4b. **섹터/산업 보강**: 국내 거래는 KIS(`internal/bizcat`) — 섹터=InquirePrice 업종 한글명(bstp_kor_isnm), 산업=표준산업분류. ETF 는 섹터="ETF", 산업=종목명 OpenAI taxonomy. **해외 거래는 FMP(`internal/fmpcat`)** — 통화로 거래소 접미사(US/JP)를 붙여 `Company.Profile` 조회, 섹터/산업 영문 원본. 해외 ETF/펀드는 `IsEtf`/`IsFund` 플래그로 판별해 국내와 동일하게 섹터="ETF", 산업=`internal/etfclass` taxonomy 카테고리로 통일
+4b. **섹터/산업 보강** (`internal/stockcat`): 국내·미국 종목은 moneyflow API 에 묻고, 거기 없는 종목(일본 등)은 `config.yaml` 의 `stock_categories` 값을 쓴다. ETF 는 섹터="ETF", 산업=종목명을 OpenAI 로 분류한 카테고리(`internal/etfclass`)
 5. **시트 확인**: 시트가 없으면 자동 생성 + 헤더 삽입
 6. **중복 필터**: 기존 시트 데이터와 비교하여 중복 제거
 7. **데이터 삽입**: 신규 거래 일괄 삽입 + 숫자/통화 포맷 적용 (거래 시트 날짜별 배경색은 현재 미적용)
@@ -63,7 +63,7 @@ internal/
 **Trade** (Go struct, `internal/model/trade.go`):
 - 18개 필드: Date, TradeType, StockName, StockCode, Quantity, Price, Amount, Currency, ExchangeRate, AmountKRW, Fee, Tax, Profit, ProfitKRW, ProfitRate, Account, Sector, Industry
 - `ToDomesticRow()`: 국내 12컬럼 (일자, 구분, 종목코드, 종목명, **섹터, 산업**, 수량, 단가, 금액, 수수료, 손익금액, 수익률)
-- `ToForeignRow()`: 해외 17컬럼 (종목명 뒤 **섹터, 산업** — 국내는 KIS(`internal/bizcat`), 해외는 FMP(`internal/fmpcat`)로 채워지며, ETF/펀드는 양쪽 다 섹터="ETF" + taxonomy 산업으로 통일된다)
+- `ToForeignRow()`: 해외 17컬럼 (종목명 뒤 **섹터, 산업** — `internal/stockcat` 이 채우며, ETF 는 국내·해외 모두 섹터="ETF" + taxonomy 산업이다)
 - `DuplicateKey()`: (Date, TradeType, StockName, Quantity, Price) 로 만든 `DupKey`
 
 ### Package Responsibilities
@@ -71,35 +71,11 @@ internal/
 **internal/model** (`trade.go`):
 - `Trade` struct (Sector/Industry 포함) + `ToDomesticRow`(12컬럼)/`ToForeignRow`(17컬럼)/`ToSheetRow` + `DuplicateKey`(DupKey; 섹터/산업 미포함)
 
-**internal/bizcat** (`resolver.go`):
-- 섹터 = `Domestic.InquirePrice(code)` 의 **업종 한글명**(`BstpKorIsnm`/bstp_kor_isnm, 예 "전기·전자"/"IT 서비스"/"의료·정밀기기"). 일반 종목 커버리지가 가장 넓고(지수업종 중분류는 대형주만 채워짐) moneyflow `sector_detail` 과 동일 소스. ETF 는 섹터를 짧게 `"ETF"` 로 정규화.
-- 산업 = `Domestic.SearchStockInfo(code,"300")` 의 **표준산업분류**(`StdIdstClsfCdName`, 예 "의료용 기기 제조업"). ⚠️ 지수업종(대/중/소분류)은 커버리지가 낮아 미사용.
-- **ETF 산업** = **펀드 종목명을 OpenAI taxonomy 로 분류**(`internal/etfclass`, 고정 28종(미국 시장대표는 S&P500/나스닥/미국주식(기타)로 분리, 팩터·스타일 포함): 한국/S&P500/나스닥/미국주식(기타)/중국/일본/인도/베트남/글로벌주식 · 반도체/2차전지/바이오·헬스케어/AI·로봇/신재생에너지/원자력/방위·우주항공/자동차/금융/건설/필수소비재/IT·인터넷 · 배당/팩터·스타일/리츠·부동산/원자재/채권/통화·단기금리 · 기타테마). 코드 분류 여부와 무관하게 종목명으로 통일(verbose 한 KRX 지수명도 정규화). 분류기 미설정/실패 시 `Domestic.InquireEtfPrice` 의 지수명(`EtfRprsBstpKorIsnm`, "KRX " 접두사 제거) 폴백. ETF 판별은 `EtfDvsnCd != ""`(+ bstp_kor_isnm "ETF…" 접두사 백업).
-- 즉 코드당 InquirePrice + SearchStockInfo **2회 호출**(ETF 는 InquireEtfPrice 까지 **3회**). KIS 초당 제한(EGW00201) 회피를 위해 `WithRateLimit(kisCallsPerSec=3)` 로 호출을 페이싱하고, 같은 실행 내 실패 코드는 negative-cache(`failed`, 비영구)로 재조회를 막는다. 성공 결과는 `config/bizcat_cache.json` 에 영구 캐시(실행 간 유지, 스키마 `v5` — 구버전 항목은 1회 재조회). 구버전 캐시의 `{섹터:"ETF", 산업:""}` 항목은 자가치유로 재조회되어 산업이 채워진다(`needsRefresh`).
-- 영구 캐시 `config/bizcat_cache.json`, lazy `kis.NewClientFromEnv()`. **KIS 키가 없거나 조회가 실패하면
-  빈 값을 캐시하지 않고 기존 캐시 값을 보존한다**(그 실행의 해당 행만 공란). 빈 값을 성공으로 캐시하면
-  `needsRefresh` 가 `섹터=="ETF"` 만 보므로 `{섹터:"", 산업:""}` 항목이 재조회 대상에서 영구히 빠지고,
-  그 빈 값이 캐시 파일과 `make backfill-sectors` 를 통해 시트 열까지 덮어쓴다.
-- atj 는 `ensureKISFileToken`(main.go)으로 **파일 토큰 강제** — env가 redis 라도 Redis 의존 없이 동작.
-
-**internal/fmpcat** (`resolver.go`) — 해외 종목 섹터/산업:
-- `Resolve(ticker, currency)` → FMP `Company.Profile(symbol)` 의 **영문 섹터/산업**(예 AAPL→Technology/Consumer Electronics). 표기는 영문 원본(나라별 비중 분석용).
-- `exchangeSuffix(currency)`: 통화로 거래소 접미사. 현재 **US/JP 만**(`USD→""`, `JPY→".T"`), 그 외 통화는 미지원→공란. 캐시 키 = `ticker+suffix`(예 "7203.T").
-- **ETF/펀드 판별**: `Profile` 의 `IsEtf`/`IsFund` 플래그(같은 응답 필드 — API 호출 증가 없음).
-  참이면 국내와 동일 표기로 통일 — 섹터=`"ETF"`, 산업=`internal/etfclass` taxonomy 카테고리
-  (회사명으로 분류, 분류기 없으면 FMP 원본 산업 폴백). 산업 문자열 `Asset Management` 로
-  판별하면 BDC(MAIN·HTGC·BXSL)·자산운용사(BN)가 오분류되므로 플래그를 쓴다.
-- 분류가 **일시 실패**하면 캐시하지 않고 다음 실행에 재시도한다(taxonomy 밖 값을 영구 캐시하면
-  그 종목이 대시보드에서 영구히 미분류로 남는다).
-- not-found(`fmp.ErrNotFound`)는 빈 값 반환(인메모리에만 캐시). **FMP 키가 없거나 조회가 실패하면
-  빈 값을 캐시하지 않고 기존 캐시 항목을 그대로 둔다** — 빈 값을 캐시하면 `saveCache` 가 빈 항목을
-  제외하므로 캐시 파일이 통째로 비워진다.
-- 재조회가 실패하면 **현재 버전 캐시 값만 보존**하고 구버전(v0) 값은 빈 값(미분류)으로 내보낸다
-  (`staleSafe`). v0 의 ETF 값은 `Financial Services`/`Asset Management …` 라 그대로 쓰면
-  대시보드 `bucketOf` 가 **개별종목**으로 보고, 지수 비중이 실제보다 낮게 나오면서
-  미분류 경고에도 안 잡힌다. 캐시 항목 자체는 그대로 둬 다음 실행에 자가치유된다.
-- 영구 캐시 `config/fmpcat_cache.json`(스키마 `v2` — 구버전 항목은 1회 재조회),
-  lazy `fmp.NewClientFromEnv()`(`FMP_API_KEY`).
+**internal/stockcat** · **internal/moneyflow** — 거래행 섹터/산업. 고칠 때 지킬 것:
+- **확정된 값만 캐시한다.** 조회 실패·없는 종목·ETF 분류 실패를 캐시하면 빈칸이 굳고 `make backfill-sectors` 로 시트까지 번진다.
+- ETF 는 moneyflow 의 `type` 으로 가린다. 산업 문자열 `Asset Management` 로 가리면 BDC(MAIN 등)·자산운용사(BN)가 ETF 로 들어간다.
+- ETF taxonomy 를 바꾸면 `cacheVersion` 을 올린다(이전 캐시를 버리고 다시 묻는다).
+- 응답 형식은 moneyflow 저장소의 `backend/internal/stock/classification.go` 와 함께 바꾼다.
 
 **internal/parser** (`parser.go`, `mirae.go`, `hankook.go`, `registry.go`):
 - `Parser` 인터페이스(Name/CanParse/Parse), `DetectParser`(헤더 기반 자동 선택, 순서 Mirae국내→Mirae해외→Hankook)
@@ -169,8 +145,11 @@ logging:
 **Environment Variables** (optional override):
 - `GOOGLE_SPREADSHEET_ID`: 스프레드시트 ID
 - `SERVICE_ACCOUNT_PATH`: 서비스 계정 키 파일 경로
-- `STOCK_DATA_OPENAI_API_KEY`: OpenAI 키(국내·해외 ETF 산업 분류 + 대시보드 섹터 분류). 없으면 해당 기능 비활성(ETF 산업은 KIS 지수명/FMP 원본 산업으로 폴백)
-- `FMP_API_KEY`: FMP 키(해외 종목 섹터/산업). 없으면 해외 보강 비활성(공란)
+- `STOCK_DATA_OPENAI_API_KEY`: OpenAI 키(국내·해외 ETF 산업 분류 + 대시보드 섹터 분류). 없으면 해당 기능 비활성(ETF 는 섹터="ETF", 산업=공란)
+
+**종목 섹터/산업** (`config.yaml`):
+- `moneyflow.base_url`: 종목 분류를 묻는 서버. 생략하면 운영 주소
+- `stock_categories`: moneyflow 에 없는 종목의 섹터/산업(`code`, `currency`, `sector`, `industry`). ETF 의 `industry` 는 `etfclass.Categories` 중 하나여야 하고, 아니면 시작할 때 오류로 멈춘다
 
 ### Google Sheets Setup
 
@@ -191,9 +170,9 @@ logging:
 ### 시트 컬럼 구조 (섹터/산업 포함)
 
 국내계좌 시트는 **12컬럼**: 일자, 구분, 종목코드, 종목명, **섹터, 산업**, 수량, 단가, 금액,
-수수료, 손익금액, 수익률(%). 해외계좌 시트는 **17컬럼**(종목명 뒤 섹터=F/산업=G, FMP 영문).
+수수료, 손익금액, 수익률(%). 해외계좌 시트는 **17컬럼**(종목명 뒤 섹터=F/산업=G, 미국 종목은 영문).
 - 종목코드: CSV에 없으면 KRX 마스터(`internal/symbol`)에서 조회.
-- 섹터/산업: 국내는 KIS(`internal/bizcat`, 섹터=업종 한글명 / 산업=표준산업분류), 해외는 FMP(`internal/fmpcat`, 영문 섹터/산업, 통화→거래소 접미사 US/JP). 해외 ETF/펀드는 `IsEtf`/`IsFund` 플래그로 국내와 동일하게 섹터="ETF"/산업=taxonomy 카테고리로 통일된다. 미지원 통화·미커버는 공란.
+- 섹터/산업: `internal/stockcat` 이 채운다(위 4b). moneyflow 에도 설정에도 없는 종목은 공란.
 
 **기존 시트 마이그레이션**: 섹터/산업(또는 종목코드) 컬럼 도입 이전 포맷(10/15/9컬럼) 시트는
 헤더 불일치로 **경고 로그와 함께 스킵**됩니다(자동 변환 안 함). 시트를 삭제 후 재실행하거나
@@ -293,15 +272,14 @@ CSV 헤더가 지원되는 형식과 일치하지 않음. `--log-level DEBUG`로
 2. 서비스 계정 이메일에 편집자 권한 부여 확인
 3. Google Cloud Console에서 Sheets API 활성화 확인
 
-### OpenAI 키를 나중에 추가했는데 ETF 산업이 그대로다
-`STOCK_DATA_OPENAI_API_KEY` 없이 실행하면 ETF 산업이 KIS 지수명/FMP 원본 산업으로 채워져
-**현재 캐시 버전으로** 저장된다. 나중에 키를 넣어도 `needsRefresh` 가 버전만 보므로 자동
-재조회되지 않는다. `make backfill-sectors` 도 같은 캐시를 읽으므로 그것만으로는 갱신되지 않는다.
-`config/bizcat_cache.json`·`config/fmpcat_cache.json` 의 해당 항목을 지우거나 파일을 통째로
-삭제한 뒤 백필을 실행할 것.
+### 섹터/산업이 빈 거래가 있다
+빈칸인 채 시트에 들어간 거래는 다음 실행이 다시 채우지 않는다(중복 거래로 건너뛴다). 원인을 고친 뒤 `make backfill-sectors` 를 실행한다.
+실행 로그의 경고로 원인을 가른다.
+- `moneyflow 조회 실패`: 서버가 꺼졌거나 주소가 틀렸다
+- `moneyflow 에 없는 시장의 종목`·`moneyflow 에 없는 종목`: `config.yaml` 의 `stock_categories` 에 추가한다
+- `moneyflow 에 업종이 아직 없어`: moneyflow 가 수집하면 채워진다
+- ETF 의 산업만 비었다: `STOCK_DATA_OPENAI_API_KEY` 가 없거나 분류가 실패했다
 
 ### 대시보드 "지수 vs 나머지" 에 미분류가 크게 잡힌다
 분류가 빠진 금액이다. 실행 로그의 `지수 분류 미분류 종목` 경고에 상위 종목명과 금액이 찍힌다.
-흔한 원인: (1) `STOCK_DATA_OPENAI_API_KEY`/`FMP_API_KEY` 미설정, (2) US/JP 외 통화 보유분
-(`fmpcat` 의 `exchangeSuffix` 미지원 → 섹터 공란), (3) 분류가 일시 실패해 옛 값이 남은 경우
-— 이건 다음 실행에 자동 치유되므로 한 번 더 실행하면 된다.
+거래 시트의 섹터나 ETF 산업이 빈 종목이다 — 위 "섹터/산업이 빈 거래가 있다" 를 본다.

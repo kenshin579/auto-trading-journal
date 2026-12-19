@@ -5,6 +5,8 @@ import (
 	"os"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/kenshin579/auto-trading-journal/internal/stockcat"
 )
 
 type Config struct {
@@ -19,6 +21,12 @@ type Config struct {
 		Model           string `yaml:"model"`
 		SectorCacheFile string `yaml:"sector_cache_file"`
 	} `yaml:"openai"`
+	Moneyflow struct {
+		BaseURL string `yaml:"base_url"`
+	} `yaml:"moneyflow"`
+	// StockCategories 는 moneyflow 에 없는 종목(일본 등)의 섹터/산업을 직접 적는 자리.
+	StockCategories []stockcat.Override `yaml:"stock_categories"`
+
 	BatchSize int `yaml:"batch_size"`
 
 	// 편의 접근자용 (YAML 외부)
@@ -50,6 +58,9 @@ func Load(path string) (*Config, error) {
 	}
 	if c.OpenAI.Model == "" {
 		c.OpenAI.Model = "gpt-4o-mini"
+	}
+	if c.Moneyflow.BaseURL == "" {
+		c.Moneyflow.BaseURL = "https://moneyflow.advenoh.pe.kr"
 	}
 	if c.OpenAI.SectorCacheFile == "" {
 		c.OpenAI.SectorCacheFile = "config/sector_cache.json"

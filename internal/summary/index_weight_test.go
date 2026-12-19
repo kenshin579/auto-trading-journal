@@ -70,11 +70,11 @@ func TestBucketOf_Unknown(t *testing.T) {
 	assert.Equal(t, groupUnknown, g)
 	assert.Equal(t, bucketUnknown, b)
 
-	g, b = bucketOf("ETF", "S&P 500 Future Index TR") // 분류기 없을 때의 KIS 지수명 폴백
+	g, b = bucketOf("ETF", "S&P 500 Future Index TR") // 예전에 시트에 채운 지수명
 	assert.Equal(t, groupUnknown, g)
 	assert.Equal(t, bucketUnknown, b)
 
-	g, b = bucketOf("ETF", "Asset Management - Income") // 분류기 없을 때의 FMP 산업 폴백
+	g, b = bucketOf("ETF", "Asset Management - Income") // 예전에 시트에 채운 영문 산업
 	assert.Equal(t, groupUnknown, g)
 	assert.Equal(t, bucketUnknown, b)
 

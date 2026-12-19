@@ -22,11 +22,11 @@ type Trade struct {
 	ProfitKRW    float64
 	ProfitRate   float64 // 퍼센트(14.68)
 	Account      string
-	// Sector: 국내는 KIS 업종 한글명, 해외는 FMP 영문 섹터. ETF·펀드(국내·해외 공통)는 "ETF" 고정.
-	// 미지원 통화·미커버 종목은 "".
+	// Sector: 국내는 한글 업종명, 미국은 영문 섹터. ETF·펀드(국내·해외 공통)는 "ETF" 고정.
+	// 분류를 모르는 종목은 "". internal/stockcat 이 채운다.
 	Sector string
-	// Industry: 국내는 KIS 표준산업분류, 해외는 FMP 영문 산업. ETF·펀드(국내·해외 공통)는
-	// internal/etfclass taxonomy 카테고리. 미지원 통화·미커버 종목은 "".
+	// Industry: 국내는 표준산업분류, 미국은 영문 산업. ETF·펀드(국내·해외 공통)는
+	// internal/etfclass taxonomy 카테고리. 모르면 "".
 	Industry string
 }
 
@@ -51,8 +51,7 @@ func (t Trade) ToDomesticRow() []any {
 		t.Quantity, t.Price, t.Amount, t.Fee, t.Profit, rate(t.ProfitRate)}
 }
 
-// ToForeignRow: 해외 17컬럼 (종목명 뒤 섹터/산업 — FMP 로 채워지고, ETF·펀드는 국내와 같은
-// 표기로 통일된다. 미지원 통화·미커버 종목만 공란)
+// ToForeignRow: 해외 17컬럼 (종목명 뒤 섹터/산업)
 func (t Trade) ToForeignRow() []any {
 	return []any{t.Date, t.TradeType, t.Currency, t.StockCode, t.StockName, t.Sector, t.Industry,
 		t.Quantity, t.Price, t.Amount, t.ExchangeRate, t.AmountKRW,

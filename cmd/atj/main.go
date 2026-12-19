@@ -12,13 +12,14 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/kenshin579/auto-trading-journal/internal/bizcat"
 	"github.com/kenshin579/auto-trading-journal/internal/config"
-	"github.com/kenshin579/auto-trading-journal/internal/fmpcat"
+	"github.com/kenshin579/auto-trading-journal/internal/etfclass"
 	"github.com/kenshin579/auto-trading-journal/internal/model"
+	"github.com/kenshin579/auto-trading-journal/internal/moneyflow"
 	"github.com/kenshin579/auto-trading-journal/internal/parser"
 	"github.com/kenshin579/auto-trading-journal/internal/sector"
 	"github.com/kenshin579/auto-trading-journal/internal/sheets"
+	"github.com/kenshin579/auto-trading-journal/internal/stockcat"
 	"github.com/kenshin579/auto-trading-journal/internal/summary"
 	"github.com/kenshin579/auto-trading-journal/internal/symbol"
 	"github.com/kenshin579/auto-trading-journal/internal/writer"
@@ -28,6 +29,8 @@ import (
 const (
 	configPath = "config/config.yaml"
 	inputDir   = "input"
+
+	categoryCachePath = "config/stock_category_cache.json"
 )
 
 // resolver 는 종목명 → 종목코드 조회를 추상화한다(테스트용 스텁 주입 가능).
@@ -56,30 +59,18 @@ func enrichDomesticCodes(trades []model.Trade, r resolver) {
 	}
 }
 
-// bizcatResolver 는 국내 종목코드/종목명 → (섹터, 산업) 조회를 추상화한다(테스트 스텁 주입용).
-// 종목명은 9999 미분류 ETF 의 OpenAI 분류 입력으로 쓰인다.
-type bizcatResolver interface {
-	Resolve(code, name string) (sector, industry string)
-}
-
-// foreignResolver 는 해외 티커/통화 → (섹터, 산업) 조회를 추상화한다(테스트 스텁 주입용).
-// 통화로 FMP 거래소 접미사를 정한다(US/JP).
-type foreignResolver interface {
-	Resolve(ticker, currency string) (sector, industry string)
-}
-
-// enrichSectors 는 거래(코드 있음)에 섹터/산업을 채운다(in-place). 국내는 KIS, 해외는 FMP.
-// 코드 없는 거래는 스킵.
-func enrichSectors(trades []model.Trade, dom bizcatResolver, fgn foreignResolver) {
-	for i := range trades {
-		t := &trades[i]
-		if t.StockCode == "" {
-			continue
-		}
+// enrichSectors 는 거래(코드 있음)에 섹터/산업을 채운다(in-place). 코드 없는 거래는 스킵.
+func enrichSectors(ctx context.Context, trades []model.Trade, res writer.CategoryResolver) {
+	items := make([]stockcat.Item, len(trades))
+	for i, t := range trades {
+		items[i] = stockcat.Item{Code: t.StockCode, Currency: t.Currency}
 		if t.IsDomestic() {
-			t.Sector, t.Industry = dom.Resolve(t.StockCode, t.StockName)
-		} else {
-			t.Sector, t.Industry = fgn.Resolve(t.StockCode, t.Currency)
+			items[i].Name, items[i].Currency = t.StockName, "KRW"
+		}
+	}
+	for i, c := range res.Resolve(ctx, items) {
+		if trades[i].StockCode != "" {
+			trades[i].Sector, trades[i].Industry = c.Sector, c.Industry
 		}
 	}
 }
@@ -143,15 +134,12 @@ func scanCSVFiles(root string) ([]csvFile, error) {
 
 // processor 는 주식 데이터 처리기. (Python StockDataProcessor)
 type processor struct {
-	dryRun      bool
-	client      *sheets.Client
-	writer      *writer.Writer
-	summary     *summary.Generator
-	symbolRes   resolver
-	bizcatRes   bizcatResolver
-	bizcatStore *bizcat.Resolver
-	fmpRes      foreignResolver
-	fmpStore    *fmpcat.Resolver
+	dryRun     bool
+	client     *sheets.Client
+	writer     *writer.Writer
+	summary    *summary.Generator
+	symbolRes  resolver
+	categories *stockcat.Resolver
 }
 
 // newProcessor 는 config 를 로드하고 모든 의존성을 조립한다.
@@ -181,26 +169,20 @@ func newProcessor(ctx context.Context, dryRun bool, cfg *config.Config) (*proces
 		slog.Info("STOCK_DATA_OPENAI_API_KEY 미설정 → 섹터 분류 비활성화")
 	}
 
-	bc := bizcat.New("config/bizcat_cache.json")
-	// 9999 미분류 ETF(해외·테마)는 종목명 기반 OpenAI 분류. 키 없으면 no-op(지수명 폴백).
-	bc.EnableETFClassifier(cfg.OpenAIAPIKey(), cfg.OpenAI.Model)
-
-	// 해외 종목 섹터/산업은 FMP 로 채운다(FMP_API_KEY 없으면 no-op).
-	fc := fmpcat.New("config/fmpcat_cache.json")
-	// 해외 ETF 는 종목명 기반 OpenAI 분류로 국내와 같은 카테고리 체계를 쓴다.
-	// 키 없으면 no-op(FMP 원본 산업 폴백).
-	fc.EnableETFClassifier(cfg.OpenAIAPIKey(), cfg.OpenAI.Model)
+	// 거래 행의 섹터/산업. ETF 의 산업은 종목명을 OpenAI 로 분류한다(키 없으면 빈 값).
+	categories, err := stockcat.New(moneyflow.New(cfg.Moneyflow.BaseURL),
+		etfclass.New(cfg.OpenAIAPIKey(), cfg.OpenAI.Model), cfg.StockCategories, categoryCachePath)
+	if err != nil {
+		return nil, err
+	}
 
 	return &processor{
-		dryRun:      dryRun,
-		client:      client,
-		writer:      w,
-		summary:     summary.New(client, w, sc),
-		symbolRes:   symbol.New(),
-		bizcatRes:   bc,
-		bizcatStore: bc,
-		fmpRes:      fc,
-		fmpStore:    fc,
+		dryRun:     dryRun,
+		client:     client,
+		writer:     w,
+		summary:    summary.New(client, w, sc),
+		symbolRes:  symbol.New(),
+		categories: categories,
 	}, nil
 }
 
@@ -223,7 +205,7 @@ func (p *processor) processFile(ctx context.Context, f csvFile) ([]model.Trade, 
 		return nil, err
 	}
 	enrichDomesticCodes(trades, p.symbolRes)
-	enrichSectors(trades, p.bizcatRes, p.fmpRes)
+	enrichSectors(ctx, trades, p.categories)
 	if len(trades) == 0 {
 		slog.Warn(fmt.Sprintf("파싱 결과 없음: %s", filepath.Base(f.path)))
 		return nil, nil
@@ -283,24 +265,14 @@ func (p *processor) processFile(ctx context.Context, f csvFile) ([]model.Trade, 
 func (p *processor) backfillSectors(ctx context.Context) error {
 	slog.Info("=== 섹터/산업 백필 시작 (기존 행 갱신) ===")
 	defer slog.Info("스크립트 실행 완료")
-	if p.bizcatStore != nil {
-		defer p.bizcatStore.Save()
-	}
-	if p.fmpStore != nil {
-		defer p.fmpStore.Save()
-	}
-	return p.writer.BackfillSectors(ctx, p.bizcatRes.Resolve, p.fmpRes.Resolve)
+	defer p.categories.Save()
+	return p.writer.BackfillSectors(ctx, p.categories)
 }
 
 func (p *processor) run(ctx context.Context) error {
 	slog.Info("=== 매매일지 구글 시트 입력 시작 (v2) ===")
 	defer slog.Info("스크립트 실행 완료")
-	if p.bizcatStore != nil {
-		defer p.bizcatStore.Save()
-	}
-	if p.fmpStore != nil {
-		defer p.fmpStore.Save()
-	}
+	defer p.categories.Save()
 
 	// 1. CSV 파일 스캔 및 시트 삽입
 	csvFiles, err := scanCSVFiles(inputDir)
@@ -365,26 +337,11 @@ func parseLogLevel(s string) (slog.Level, error) {
 	}
 }
 
-// ensureKISFileToken 은 atj 프로세스가 KIS 토큰을 파일에 캐시하도록 강제한다.
-// 사용자 env(KOREA_INVESTMENT_TOKEN_STORAGE=redis)가 로컬 Redis 를 가리켜도 Redis 미동작 시
-// 매 호출 토큰 재발급 → KIS 발급 제한(403/500)에 걸린다. atj 는 파일 토큰으로 동작해 Redis
-// 의존을 제거한다. os.Setenv 는 현재 프로세스에만 적용되어 다른 KIS 도구 env 에는 영향 없다.
-func ensureKISFileToken() {
-	os.Setenv("KOREA_INVESTMENT_TOKEN_STORAGE", "file")
-	if os.Getenv("KOREA_INVESTMENT_TOKEN_FILE") == "" {
-		home, _ := os.UserHomeDir()
-		os.Setenv("KOREA_INVESTMENT_TOKEN_FILE",
-			filepath.Join(home, ".cache", "auto-trading-journal", "kis_token.json"))
-	}
-}
-
 func main() {
 	dryRun := flag.Bool("dry-run", false, "실제 데이터 입력 없이 시뮬레이션만 수행합니다.")
-	backfill := flag.Bool("backfill-sectors", false, "기존 국내 시트 행의 섹터/산업 열을 일괄 채웁니다(1회용).")
+	backfill := flag.Bool("backfill-sectors", false, "기존 국내/해외 시트 행의 섹터/산업 열을 일괄 채웁니다(1회용).")
 	logLevel := flag.String("log-level", "INFO", "로그 레벨을 설정합니다 (DEBUG/INFO/WARNING/ERROR, 기본값: INFO)")
 	flag.Parse()
-
-	ensureKISFileToken()
 
 	level, err := parseLogLevel(*logLevel)
 	if err != nil {
