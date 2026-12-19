@@ -29,7 +29,7 @@ type countrySectorGroup struct {
 	Rows     []countrySectorRow // 매수금액 내림차순
 }
 
-// sectorKey 는 집계 라벨을 정한다. ETF 는 한 덩어리로 뭉치지 않도록 산업(OpenAI category)으로
+// sectorKey 는 집계 라벨을 정한다. ETF 는 한 덩어리로 뭉치지 않도록 산업(ETF 카테고리)으로
 // "ETF·{category}" 세분화한다(예 "ETF·반도체"/"ETF·S&P500"). 산업이 빈 미분류 ETF 는 "ETF".
 // 일반 종목은 섹터(국내 한글 업종 / 미국 영문) 그대로.
 func sectorKey(sector, industry string) string {

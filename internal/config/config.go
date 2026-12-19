@@ -17,10 +17,6 @@ type Config struct {
 	Logging struct {
 		Level string `yaml:"level"`
 	} `yaml:"logging"`
-	OpenAI struct {
-		Model           string `yaml:"model"`
-		SectorCacheFile string `yaml:"sector_cache_file"`
-	} `yaml:"openai"`
 	Moneyflow struct {
 		BaseURL string `yaml:"base_url"`
 	} `yaml:"moneyflow"`
@@ -41,9 +37,6 @@ func (c *Config) SpreadsheetID() string {
 	return c.GoogleSheets.SpreadsheetID
 }
 
-// OpenAIAPIKey 는 env(STOCK_DATA_OPENAI_API_KEY). 미설정이면 "".
-func (c *Config) OpenAIAPIKey() string { return os.Getenv("STOCK_DATA_OPENAI_API_KEY") }
-
 func Load(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -56,14 +49,8 @@ func Load(path string) (*Config, error) {
 	if c.Logging.Level == "" {
 		c.Logging.Level = "INFO"
 	}
-	if c.OpenAI.Model == "" {
-		c.OpenAI.Model = "gpt-4o-mini"
-	}
 	if c.Moneyflow.BaseURL == "" {
 		c.Moneyflow.BaseURL = "https://moneyflow.advenoh.pe.kr"
-	}
-	if c.OpenAI.SectorCacheFile == "" {
-		c.OpenAI.SectorCacheFile = "config/sector_cache.json"
 	}
 	// 서비스 계정 경로: yaml 우선, 비어있으면 env SERVICE_ACCOUNT_PATH 폴백
 	// (Python GoogleSheetsClient.__init__ 와 동일 동작).

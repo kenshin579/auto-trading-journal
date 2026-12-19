@@ -141,48 +141,6 @@ func (g *Generator) writeInvestmentMetrics(ctx context.Context, trades []model.T
 		rows = append(rows, []any{"  " + currency, ratio})
 	}
 
-	// 섹터별 투자비중 (섹터 분류기가 있을 때만). (Python py:312-324)
-	if g.sc != nil {
-		sectorMap, err := g.getSectorMap(ctx, buyTrades)
-		if err != nil {
-			return 0, err
-		}
-		if len(sectorMap) > 0 {
-			rows = append(rows, []any{"섹터별 투자비중", ""})
-			sectorBuy := map[string]float64{}
-			for _, t := range buyTrades {
-				sector := sectorMap[t.StockName]
-				if sector == "" {
-					sector = "기타"
-				}
-				sectorBuy[sector] += t.AmountKRW
-			}
-			// 금액 내림차순 정렬 (동률은 섹터명 사전식).
-			type sb struct {
-				sector string
-				amount float64
-			}
-			list := make([]sb, 0, len(sectorBuy))
-			for s, a := range sectorBuy {
-				list = append(list, sb{s, a})
-			}
-			sort.Slice(list, func(i, j int) bool {
-				if list[i].amount != list[j].amount {
-					return list[i].amount > list[j].amount
-				}
-				return list[i].sector < list[j].sector
-			})
-			for _, e := range list {
-				pctRows = append(pctRows, len(rows))
-				var ratio float64
-				if totalBuy != 0 {
-					ratio = e.amount / totalBuy
-				}
-				rows = append(rows, []any{"  " + e.sector, ratio})
-			}
-		}
-	}
-
 	// 상위 5종목 집중도.
 	stockBuy := map[string]float64{}
 	for _, t := range buyTrades {
@@ -801,28 +759,6 @@ func calcTradeFrequency(sortedSells []model.Trade) tradeFrequency {
 		maxMonth:   maxMonth, maxCount: maxCount,
 		minMonth: minMonth, minCount: minCount,
 	}
-}
-
-// getSectorMap 은 매수 종목 리스트로부터 섹터 매핑을 조회한다.
-// 분류 실패 시 로그 후 빈 맵을 반환한다(Python _get_sector_map, py:1108-1118).
-func (g *Generator) getSectorMap(ctx context.Context, buyTrades []model.Trade) (map[string]string, error) {
-	// (name, code, currency) 중복 제거.
-	seen := map[[3]string]bool{}
-	var input []SectorStock
-	for _, t := range buyTrades {
-		k := [3]string{t.StockName, t.StockCode, t.Currency}
-		if seen[k] {
-			continue
-		}
-		seen[k] = true
-		input = append(input, SectorStock{Name: t.StockName, Code: t.StockCode, Currency: t.Currency})
-	}
-	result, err := g.sc.Classify(ctx, input)
-	if err != nil {
-		slog.Error("섹터 분류 실패, 건너뜀", "error", err)
-		return map[string]string{}, nil
-	}
-	return result, nil
 }
 
 // collectMetricsFormats 는 투자 지표/매매 인사이트 섹션의 행별 포맷 요청을 수집한다.

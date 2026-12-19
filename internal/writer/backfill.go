@@ -111,7 +111,7 @@ func (s backfillSummary) log(err error) {
 	if s.incomplete(err) {
 		slog.Error("섹터/산업 백필 요약 — 일부가 갱신되지 않았다",
 			"갱신시트", s.updated, "스킵시트", s.skipped, "기존값유지행", s.keptRows,
-			"조치", "moneyflow 서버와 OpenAI 키를 확인하고 백필을 다시 실행할 것. "+
+			"조치", "로그의 종목별 경고를 확인하고 백필을 다시 실행할 것. "+
 				"유지된 행은 대시보드에서 개별종목으로 잡힐 수 있다")
 		return
 	}
@@ -189,7 +189,7 @@ func (w *Writer) backfillSectors(ctx context.Context, res CategoryResolver) (bac
 		values, kept := backfillValues(items, res.Resolve(ctx, items), existingPairs(existingVals))
 		summary.keptRows += len(kept)
 		if len(kept) > 0 {
-			slog.Warn("조회 결과가 비어 시트의 기존 섹터/산업을 유지함 — moneyflow 서버나 OpenAI 키 문제일 수 있다. "+
+			slog.Warn("조회 결과가 비어 시트의 기존 섹터/산업을 유지함 — moneyflow 서버 문제이거나 종류를 모르는 종목이다. "+
 				"옛 스키마 값이 남으면 대시보드 지수 분류가 틀어지므로, 확인하고 백필을 다시 돌릴 것",
 				"sheet", sheetName, "행수", len(kept), "상위", kept[:min(len(kept), backfillLogTopN)])
 		}

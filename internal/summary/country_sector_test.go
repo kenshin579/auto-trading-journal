@@ -60,7 +60,7 @@ func TestCountrySectorGroups(t *testing.T) {
 	assert.InDelta(t, 1.0, jp.Rows[0].Weight, 1e-9)
 }
 
-// 국내 ETF 는 섹터 대신 산업(OpenAI category)으로 "ETF·{category}" 세분화한다.
+// 국내 ETF 는 섹터 대신 산업(ETF 카테고리)으로 "ETF·{category}" 세분화한다.
 // 산업이 빈 미분류 ETF 는 "ETF" 로 남는다. 일반 종목 섹터는 그대로.
 func TestCountrySectorGroups_ETFSubdividedByIndustry(t *testing.T) {
 	trades := []model.Trade{

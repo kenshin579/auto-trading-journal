@@ -1,88 +1,70 @@
 package etfclass
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 )
 
-func TestValidate(t *testing.T) {
-	assert.Equal(t, "한국주식", Validate("한국주식"))
-	assert.Equal(t, "금융", Validate("금융"))
-	assert.Equal(t, "방위·우주항공", Validate("방위·우주항공"))
-	assert.Equal(t, "반도체", Validate("  반도체  "), "공백 트림")
-	assert.Equal(t, FallbackCategory, Validate("아무말"))
-	assert.Equal(t, FallbackCategory, Validate(""))
-}
+func TestClassify(t *testing.T) {
+	for category, names := range map[string][]string{
+		// 지수·지역
+		"S&P500":   {"TIGER 미국S&P500", "KODEX 미국S&P500선물(H)", "Vanguard S&P 500 ETF", "SS SPDR PORTFOLIO S&P 500"},
+		"나스닥":      {"KODEX 미국나스닥100", "INVESCO NASDAQ 100", "Invesco QQQ Trust"},
+		"한국주식":     {"KODEX 200", "KIWOOM 200TR", "KODEX 코스닥150", "TIGER MSCI Korea TR", "iShares MSCI South Korea ETF"},
+		"미국주식(기타)": {"TIGER 미국다우존스30", "Vanguard Total Stock Market ETF", "iShares Core S&P Total U.S. Stock Market ETF", "iShares Russell 2000 ETF", "SPDR Dow Jones Industrial Average ETF Trust"},
+		"중국주식":     {"TIGER 차이나항셍테크", "iShares China Large-Cap ETF"},
+		"일본주식":     {"TIGER 일본니케이225", "iShares MSCI Japan ETF"},
+		"인도주식":     {"KODEX 인도Nifty50", "ISHARES MSCI INDIA"},
+		"베트남주식":    {"ACE 베트남VN30(합성)", "VanEck Vietnam ETF"},
+		"글로벌주식":    {"TIGER 토탈월드스탁액티브", "Vanguard Total International Stock ETF", "ACE 인도네시아MSCI(합성)", "iShares MSCI United Kingdom ETF"},
 
-// apiKey 가 비면 분류기를 만들지 않는다(호출부가 폴백을 쓰도록).
-func TestNew_EmptyKeyReturnsNil(t *testing.T) {
-	assert.Nil(t, New("", "gpt-4o-mini"))
-	assert.NotNil(t, New("sk-test", ""))
-}
+		// 섹터·테마는 지역이나 지수 이름보다 먼저다
+		"반도체":      {"KODEX 미국반도체", "TIGER 미국필라델피아반도체나스닥", "SOL AI반도체소부장", "ISHARES SEMICONDUCTOR"},
+		"2차전지":     {"TIGER 2차전지TOP10", "Global X Lithium & Battery Tech ETF"},
+		"바이오·헬스케어": {"KODEX 미국나스닥바이오", "ROUNDHILL GLP-1 & WEIGHT LOSS", "Health Care Select Sector SPDR Fund"},
+		"AI·로봇":    {"KODEX AI전력핵심설비", "KODEX 차이나휴머노이드로봇", "GLOBAL X ROBOTICS & ARTIFICIAL INTELLIGENCE"},
+		"신재생에너지":   {"KoAct 수소전력ESS인프라액티브", "Invesco Solar ETF"},
+		"원자력":      {"RISE 글로벌원자력", "Sprott Uranium Miners ETF"},
+		"방위·우주항공":  {"PLUS K방산", "TIME 글로벌우주테크&방산액티브", "GLOBAL X DEFENSE TECH"},
+		"자동차":      {"KODEX 자동차", "TIGER 차이나전기차SOLACTIVE"},
+		"금융":       {"KODEX 은행", "Financial Select Sector SPDR Fund"},
+		"건설":       {"TIGER 200 건설"},
+		"필수소비재":    {"KODEX 필수소비재", "SS CONSUMER STAPLES SELECT SECTOR SPDR"}, // 이름 안의 "수소" 에 속지 않는다
+		"IT·인터넷":   {"TIGER 200 IT", "KODEX 200IT TR", "SOL 미국테크TOP10", "HANARO 네트워크인프라", "FIRST TRUST NASDAQ CYBERSECURITY"},
 
-// 미국 시장대표는 추종 지수 단위로 쪼개진다. 옛 카테고리 "미국주식" 은 taxonomy 에서 빠졌다.
-func TestValidate_USIndexSubdivided(t *testing.T) {
-	assert.Equal(t, "S&P500", Validate("S&P500"))
-	assert.Equal(t, "나스닥", Validate("나스닥"))
-	assert.Equal(t, "미국주식(기타)", Validate("미국주식(기타)"))
-	assert.Equal(t, FallbackCategory, Validate("미국주식"), "옛 카테고리는 taxonomy 밖")
-}
+		// 자산군
+		"채권":      {"TIGER 미국초단기(3개월이하)국채", "PLUS 단기국공채액티브", "ISHARES 0-3M TREASURY BOND", "JPMorgan Ultra-Short Income ETF"},
+		"통화·단기금리": {"TIGER CD금리투자KIS(합성)", "KODEX 머니마켓액티브", "KODEX 미국달러선물"},
+		"원자재":     {"ACE KRX금현물", "KODEX 은선물(H)", "SPDR GOLD MINISHARES TRUST"},
+		"리츠·부동산":  {"TIGER 리츠부동산인프라", "VANGUARD REAL ESTATE", "GLOBAL X US INFRASTRUCTURE DEVELOPMENT"},
 
-// 규칙 본문에 지수 오분류 방지 규칙이 들어있는지 확인한다.
-// classifyRules 를 보는 이유: systemPrompt 는 Categories 나열을 포함해서
-// 카테고리 이름을 assert 하면 규칙을 통째로 지워도 통과한다(동어반복).
-func TestClassifyRules_ContainsIndexGuards(t *testing.T) {
-	for _, want := range []string{"커버드콜", "레버리지", "인버스", "팩터", "실물·선물", "배당성장"} {
-		assert.Contains(t, classifyRules, want)
+		// 지수 이름이 들어가도 지수를 그대로 따라가지 않는 것들
+		"배당": {"TIGER 미국배당다우존스", "KODEX 미국나스닥100데일리커버드콜OTM", "TIGER 미국30년국채커버드콜액티브(H)",
+			"SCHWAB US DIVIDEND EQUITY", "ISHARES CORE DIVIDEND GROWTH", "JP MORGAN NASDAQ EQUITY PREMIUM INCOME"},
+		"팩터·스타일": {"TIGER 미국S&P500동일가중", "KODEX 코리아밸류업", "Schwab U.S. Large-Cap Growth ETF", "Invesco S&P 500 Low Volatility ETF"},
+		"기타테마": {"KODEX 코스닥150레버리지", "KODEX 200선물인버스2X", "ProShares Ultra S&P500", "Direxion Daily Semiconductor Bull 3X ETF",
+			"TIGER 미국S&P500미국채혼합50액티브", "KODEX TDF2050액티브 적격", "ROUNDHILL MAGNIFICENT SEVEN",
+			"GLOBAL X SILVER MINERS", "VanEck Gold Miners ETF", "SS ENERGY SELECT SECTOR SPDR", "SS UTILITIES SELECT SECTOR SPDR",
+			"ACE 마이크로소프트밸류체인액티브", "KoAct 미국천연가스인프라액티브", "TIME 글로벌탑픽액티브"},
+
+		// 모르는 것은 아는 척하지 않는다
+		"": {"", "이름만으로 모르는 펀드", "HORIZON KINETICS INFLATION BENEFICIARIES"},
+	} {
+		for _, name := range names {
+			assert.Equal(t, category, Classify(name), name)
+		}
 	}
 }
 
-// 입력이 영문 펀드명(미국 ETF)인 경우가 많으므로 영문 큐도 있어야 한다.
-func TestClassifyRules_ContainsEnglishCues(t *testing.T) {
-	for _, want := range []string{"Covered Call", "Equity Premium Income", "Dividend", "Growth", "Value", "Momentum", "Inverse", "Equal Weight"} {
-		assert.Contains(t, classifyRules, want)
+// 규칙이 taxonomy 밖의 값을 돌려주면 대시보드에서 미분류로 빠진다.
+func TestRules_OnlyKnownCategories(t *testing.T) {
+	used := map[string]bool{}
+	for _, r := range rules {
+		assert.Contains(t, Categories, r.category)
+		used[r.category] = true
 	}
-}
-
-// 배당 펀드가 추종 지수 이름(다우존스) 때문에 시장대표로 새지 않도록 하는 규칙.
-// SCHD("Schwab U.S. Dividend Equity ETF")·국내 미국배당다우존스 계열이 이 규칙에 걸린다.
-func TestClassifyRules_DividendRulePrecedesIndexCue(t *testing.T) {
-	assert.Contains(t, classifyRules, "배당이 핵심인 펀드")
-	assert.Contains(t, classifyRules, "다우존스가 들어가도")
-	dividendAt := strings.Index(classifyRules, "배당이 핵심인 펀드")
-	indexAt := strings.Index(classifyRules, "다우존스산업평균")
-	assert.Less(t, dividendAt, indexAt, "배당 예외가 지수 규칙보다 앞에 와야 한다")
-}
-
-// 모든 카테고리가 정규화를 왕복해도 자기 자신이어야 한다.
-// (공백 든 카테고리를 나중에 추가하면 정규화가 그 카테고리 자신을 깨뜨린다.)
-func TestValidate_RoundTripsAllCategories(t *testing.T) {
 	for _, c := range Categories {
-		assert.Equal(t, c, Validate(c), c)
+		assert.True(t, used[c], "규칙이 없는 카테고리: %s", c)
 	}
-}
-
-// 카테고리 표기 흔들림(전각 괄호·공백)은 정규화해서 받는다.
-// 정규화 실패 시 기타테마로 떨어지면 지수 비중이 과소평가되므로 중요하다.
-func TestValidate_NormalizesPunctuation(t *testing.T) {
-	assert.Equal(t, "미국주식(기타)", Validate("미국주식（기타）"), "전각 괄호")
-	assert.Equal(t, "미국주식(기타)", Validate("미국주식 (기타)"), "내부 공백")
-	assert.Equal(t, "미국주식(기타)", Validate("미국주식　(기타)"), "전각 공백")
-	assert.Equal(t, "바이오·헬스케어", Validate(" 바이오·헬스케어 "))
-	assert.Equal(t, FallbackCategory, Validate("미국주식"), "정규화해도 없는 카테고리")
-}
-
-// 팩터·스타일 펀드(SCHG 등)를 담을 카테고리.
-func TestValidate_FactorStyleCategory(t *testing.T) {
-	assert.Equal(t, "팩터·스타일", Validate("팩터·스타일"))
-}
-
-// 여러 예외에 걸리는 펀드(DGRO 는 "Dividend Growth" 와 "Growth" 양쪽)가 있으므로
-// 우선순위 진술과 예외 순서를 함께 고정한다.
-func TestClassifyRules_ExceptionPriorityIsStated(t *testing.T) {
-	assert.Contains(t, classifyRules, "여러 예외에 해당하면 위에 있는 것을 적용하세요")
-	assert.Less(t, strings.Index(classifyRules, "배당이 핵심인 펀드"),
-		strings.Index(classifyRules, "팩터·스타일:"), "배당 예외가 팩터보다 앞에 와야 한다")
 }

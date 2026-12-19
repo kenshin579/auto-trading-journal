@@ -8,17 +8,11 @@ google_sheets:
 logging:
   level: INFO
 
-# OpenAI 설정 (섹터 분류, optional)
-# 환경변수 STOCK_DATA_OPENAI_API_KEY 설정 시 활성화
-openai:
-  model: gpt-4o-mini
-  sector_cache_file: config/sector_cache.json
-
 # 종목 섹터/산업을 물어볼 moneyflow 서버 (생략하면 아래 주소)
 moneyflow:
   base_url: https://moneyflow.advenoh.pe.kr
 
-# moneyflow 에 없는 종목(국내·미국 밖)의 섹터/산업을 직접 적는다.
+# moneyflow 에 없는 종목(국내·미국 밖)이나 이름만으로 종류를 알 수 없는 ETF 의 섹터/산업을 직접 적는다.
 # ETF 는 sector 를 ETF 로, industry 는 internal/etfclass 의 분류 중 하나로 적는다.
 stock_categories:
   - code: "1489"  # NEXT FUNDS 닛케이225 고배당 50

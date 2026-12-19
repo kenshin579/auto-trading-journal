@@ -47,24 +47,16 @@ func newSource() *fakeSource {
 	}}
 }
 
-// byName 은 받은 이름을 기록하고 "분류:이름" 을 돌려주는 ETF 분류기.
-func byName(seen *[]string) func(string) (string, error) {
-	return func(name string) (string, error) {
-		*seen = append(*seen, name)
-		return "분류:" + name, nil
-	}
-}
-
-func newResolver(t *testing.T, src Source, classify func(string) (string, error), ov ...Override) *Resolver {
+func newResolver(t *testing.T, src Source, ov ...Override) *Resolver {
 	t.Helper()
-	r, err := New(src, classify, ov, filepath.Join(t.TempDir(), "cache.json"))
+	r, err := New(src, ov, filepath.Join(t.TempDir(), "cache.json"))
 	require.NoError(t, err)
 	return r
 }
 
 func TestResolve_StocksAndETFs(t *testing.T) {
-	src, seen := newSource(), []string{}
-	r := newResolver(t, src, byName(&seen))
+	src := newSource()
+	r := newResolver(t, src)
 
 	got := r.Resolve(context.Background(), []Item{
 		{Code: "005930", Name: "삼성전자", Currency: "KRW"},
@@ -81,21 +73,20 @@ func TestResolve_StocksAndETFs(t *testing.T) {
 		{"전기·전자", "통신 및 방송 장비 제조업"},
 		{"Technology", "Consumer Electronics"},
 		{"Financial Services", "Asset Management"}, // 산업 이름이 펀드 같아도 회사다
-		{"ETF", "분류:TIGER 미국S&P500"},
-		{"ETF", "분류:Vanguard S&P 500 ETF"},       // 정식 이름 우선
-		{"ETF", "분류:ISHARES 0-3M TREASURY BOND"}, // 정식 이름이 없으면 짧은 이름
+		{"ETF", "S&P500"},
+		{"ETF", "S&P500"},
+		{"ETF", "채권"}, // 정식 이름이 없으면 짧은 이름
 		{"Technology", "Consumer Electronics"},
 		{},
 	}, got)
 	assert.Equal(t, [][]string{{"005930", "AAPL", "BN", "360750", "VOO", "SGOV"}}, src.calls, "중복 없이 한 번에 묻는다")
-	assert.Len(t, seen, 3)
 }
 
 func TestResolve_CachedItemsAreNotAskedAgain(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "cache.json")
-	src, seen := newSource(), []string{}
+	src := newSource()
 	items := []Item{{Code: "005930", Currency: "KRW"}, {Code: "VOO", Currency: "USD"}}
-	first, err := New(src, byName(&seen), nil, path)
+	first, err := New(src, nil, path)
 	require.NoError(t, err)
 	want := first.Resolve(context.Background(), items)
 	first.Save()
@@ -107,17 +98,16 @@ func TestResolve_CachedItemsAreNotAskedAgain(t *testing.T) {
 
 	// 서버가 꺼져도 캐시에 있는 종목은 값이 나온다.
 	down := &fakeSource{err: errors.New("connection refused")}
-	second, err := New(down, byName(&seen), nil, path)
+	second, err := New(down, nil, path)
 	require.NoError(t, err)
 	assert.Equal(t, want, second.Resolve(context.Background(), items))
 	assert.Empty(t, down.calls)
-	assert.Len(t, seen, 1, "ETF 분류도 다시 하지 않는다")
 }
 
 func TestResolve_OldCacheVersionIsIgnored(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "cache.json")
 	require.NoError(t, os.WriteFile(path, []byte(`{"AAPL":{"sector":"옛값","industry":"옛값"}}`), 0o644))
-	r, err := New(newSource(), nil, nil, path)
+	r, err := New(newSource(), nil, path)
 	require.NoError(t, err)
 	assert.Equal(t, []Category{{"Technology", "Consumer Electronics"}},
 		r.Resolve(context.Background(), []Item{{Code: "AAPL", Currency: "USD"}}))
@@ -125,29 +115,46 @@ func TestResolve_OldCacheVersionIsIgnored(t *testing.T) {
 
 // 확정하지 못한 값은 캐시에 남기지 않는다 — 남기면 다음 실행에도 다시 묻지 않아 빈칸으로 굳는다.
 func TestResolve_UnresolvedIsNotCached(t *testing.T) {
-	fail := func(string) (string, error) { return "", errors.New("openai down") }
 	for name, tc := range map[string]struct {
-		src      *fakeSource
-		classify func(string) (string, error)
-		code     string
-		want     Category
+		src  *fakeSource
+		code string
 	}{
-		"서버 꺼짐":       {&fakeSource{err: errors.New("down")}, fail, "AAPL", Category{}},
-		"없는 종목":       {newSource(), fail, "ZZZZ", Category{}},
-		"업종이 아직 없음":   {newSource(), fail, "NEWCO", Category{}},
-		"ETF 분류 실패":   {newSource(), fail, "VOO", Category{Sector: "ETF"}},
-		"OpenAI 키 없음": {newSource(), nil, "VOO", Category{Sector: "ETF"}},
+		"서버 꺼짐":     {&fakeSource{err: errors.New("down")}, "AAPL"},
+		"없는 종목":     {newSource(), "ZZZZ"},
+		"업종이 아직 없음": {newSource(), "NEWCO"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			r := newResolver(t, tc.src, tc.classify)
+			r := newResolver(t, tc.src)
 			items := []Item{{Code: tc.code, Currency: "USD"}}
-			assert.Equal(t, []Category{tc.want}, r.Resolve(context.Background(), items))
-			assert.Equal(t, []Category{tc.want}, r.Resolve(context.Background(), items), "같은 실행에서는 같은 값")
+			assert.Equal(t, []Category{{}}, r.Resolve(context.Background(), items))
+			assert.Equal(t, []Category{{}}, r.Resolve(context.Background(), items), "같은 실행에서는 같은 값")
 			assert.Len(t, tc.src.calls, 1, "같은 실행에서 다시 묻지 않는다")
 			r.Save()
 			assert.NoFileExists(t, r.cachePath)
 		})
 	}
+}
+
+// 정식 이름 → 짧은 이름 순으로 보고, 거래에 적힌 이름이 있으면 그것을 먼저 본다.
+func TestResolve_ETFNameOrder(t *testing.T) {
+	src := &fakeSource{data: map[string]moneyflow.Classification{
+		"KBE":    {Symbol: "KBE", Name: "SS SPDR BLOOMBERG HIGH YIELD BOND", CorpName: "State Street SPDR S&P Bank ETF", Type: "etf"},
+		"ODD":    {Symbol: "ODD", Name: "ISHARES MSCI INDIA", CorpName: "Odd Trust", Type: "etf"},
+		"069500": {Symbol: "069500", Name: "KODEX 200", Type: "etf"},
+		"WHAT":   {Symbol: "WHAT", Name: "WHATEVER FUND", Type: "etf"},
+	}}
+	items := []Item{{Code: "KBE", Currency: "USD"}, {Code: "ODD", Currency: "USD"},
+		{Code: "069500", Name: "이름이 바뀐 펀드", Currency: "KRW"}, {Code: "WHAT", Currency: "USD"}}
+	r := newResolver(t, src)
+	assert.Equal(t, []Category{{"ETF", "금융"}, {"ETF", "인도주식"}, {"ETF", "한국주식"}, {"ETF", ""}},
+		r.Resolve(context.Background(), items))
+
+	// 캐시에는 분류 결과가 아니라 이름을 남긴다 — 규칙을 고치면 바로 반영된다.
+	r.Save()
+	raw, err := os.ReadFile(r.cachePath)
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), "WHATEVER FUND")
+	assert.NotContains(t, string(raw), "한국주식")
 }
 
 func TestResolve_SplitsIntoChunks(t *testing.T) {
@@ -156,20 +163,20 @@ func TestResolve_SplitsIntoChunks(t *testing.T) {
 	for i := range items {
 		items[i] = Item{Code: fmt.Sprintf("T%d", i), Currency: "USD"}
 	}
-	newResolver(t, src, nil).Resolve(context.Background(), items)
+	newResolver(t, src).Resolve(context.Background(), items)
 	require.Len(t, src.calls, 2)
 	assert.Len(t, src.calls[0], moneyflow.MaxSymbols)
 	assert.Len(t, src.calls[1], 1)
 
 	down := &fakeSource{err: errors.New("down")}
-	newResolver(t, down, nil).Resolve(context.Background(), items)
+	newResolver(t, down).Resolve(context.Background(), items)
 	assert.Len(t, down.calls, 1, "서버가 꺼져 있으면 첫 묶음에서 멈춘다")
 }
 
 // 형식이 어긋난 코드 하나가 묶음 전체를 400 으로 만들지 않게 빼고 묻는다.
 func TestResolve_InvalidCodeIsNotSent(t *testing.T) {
 	src := newSource()
-	got := newResolver(t, src, nil).Resolve(context.Background(), []Item{
+	got := newResolver(t, src).Resolve(context.Background(), []Item{
 		{Code: "BRK B", Currency: "USD"}, {Code: "ABCDEFGHIJKLMNOPQ", Currency: "USD"}, {Code: "AAPL", Currency: "USD"}})
 	assert.Equal(t, []Category{{}, {}, {"Technology", "Consumer Electronics"}}, got)
 	assert.Equal(t, [][]string{{"AAPL"}}, src.calls)
@@ -177,7 +184,7 @@ func TestResolve_InvalidCodeIsNotSent(t *testing.T) {
 
 func TestResolve_Overrides(t *testing.T) {
 	src := newSource()
-	r := newResolver(t, src, nil,
+	r := newResolver(t, src,
 		Override{Code: "1489", Currency: "JPY", Sector: "ETF", Industry: "배당"},
 		Override{Code: "AAPL", Currency: "USD", Sector: "내 분류"})
 
@@ -195,7 +202,7 @@ func TestNew_InvalidOverride(t *testing.T) {
 		"없는 ETF 분류": {Code: "1489", Currency: "JPY", Sector: "ETF", Industry: "배당주"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := New(newSource(), nil, []Override{o}, "")
+			_, err := New(newSource(), []Override{o}, "")
 			assert.Error(t, err)
 		})
 	}

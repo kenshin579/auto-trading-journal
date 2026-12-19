@@ -37,10 +37,9 @@ internal/
 ├── parser   - Parser 인터페이스 + registry(DetectParser) + mirae/hankook
 │             (readCSVRows 가 CP949/UTF-8 네이티브 디코딩)
 ├── symbol   - KRX .mst → 종목코드 (fwf + cp949, 7일 캐시)
-├── etfclass - ETF 라벨링 계약(섹터 판별자 + 고정 taxonomy + OpenAI 분류기). 국내/해외 공용
+├── etfclass - ETF 라벨링 계약(섹터 판별자 + 고정 taxonomy + 종목명 분류 규칙). 국내/해외 공용
 ├── moneyflow - moneyflow API 클라이언트 (종목 분류 묶음 조회)
-├── stockcat - 거래행 섹터/산업 결정 (설정에 적은 값 → 캐시 → moneyflow, ETF 산업은 OpenAI)
-├── sector   - OpenAI 섹터 분류 (go-openai, JSON 캐시) — 요약 "섹터별 투자비중"용 (stockcat 과 별개)
+├── stockcat - 거래행 섹터/산업 결정 (설정에 적은 값 → 캐시 → moneyflow, ETF 산업은 종목명 규칙)
 ├── sheets   - Google Sheets v4 래퍼 (값/포맷/색상/필터/차트 + 레이트리밋 재시도)
 ├── writer   - 시트 생성/중복필터/삽입 + ReadAllTrades
 └── summary  - 단일 "대시보드" 시트 (요약/지표/인사이트/추이/차트)
@@ -52,7 +51,7 @@ internal/
 2. **파서 감지**: CSV 헤더를 읽어 파서 자동 선택
 3. **파싱**: 증권사 형식에 맞춰 Trade 객체 리스트 생성
 4. **종목코드 보강**: 국내 거래 중 종목코드가 빈 항목을 KRX 마스터에서 조회해 채움
-4b. **섹터/산업 보강** (`internal/stockcat`): 국내·미국 종목은 moneyflow API 에 묻고, 거기 없는 종목(일본 등)은 `config.yaml` 의 `stock_categories` 값을 쓴다. ETF 는 섹터="ETF", 산업=종목명을 OpenAI 로 분류한 카테고리(`internal/etfclass`)
+4b. **섹터/산업 보강** (`internal/stockcat`): 국내·미국 종목은 moneyflow API 에 묻고, 거기 없는 종목(일본 등)은 `config.yaml` 의 `stock_categories` 값을 쓴다. ETF 는 섹터="ETF", 산업=종목명 규칙으로 정한 카테고리(`internal/etfclass`)
 5. **시트 확인**: 시트가 없으면 자동 생성 + 헤더 삽입
 6. **중복 필터**: 기존 시트 데이터와 비교하여 중복 제거
 7. **데이터 삽입**: 신규 거래 일괄 삽입 + 숫자/통화 포맷 적용 (거래 시트 날짜별 배경색은 현재 미적용)
@@ -72,9 +71,10 @@ internal/
 - `Trade` struct (Sector/Industry 포함) + `ToDomesticRow`(12컬럼)/`ToForeignRow`(17컬럼)/`ToSheetRow` + `DuplicateKey`(DupKey; 섹터/산업 미포함)
 
 **internal/stockcat** · **internal/moneyflow** — 거래행 섹터/산업. 고칠 때 지킬 것:
-- **확정된 값만 캐시한다.** 조회 실패·없는 종목·ETF 분류 실패를 캐시하면 빈칸이 굳고 `make backfill-sectors` 로 시트까지 번진다.
+- **확정된 값만 캐시한다.** 조회 실패나 없는 종목을 캐시하면 빈칸이 굳고 `make backfill-sectors` 로 시트까지 번진다.
 - ETF 는 moneyflow 의 `type` 으로 가린다. 산업 문자열 `Asset Management` 로 가리면 BDC(MAIN 등)·자산운용사(BN)가 ETF 로 들어간다.
-- ETF taxonomy 를 바꾸면 `cacheVersion` 을 올린다(이전 캐시를 버리고 다시 묻는다).
+- ETF 종류는 `etfclass` 의 규칙 표로 정한다. **위에서부터 처음 걸리는 규칙이 이기므로 순서가 중요하다.** 짧은 낱말은 다른 낱말 안에 숨어 있을 수 있다("필수소비재" 안의 "수소"). 규칙을 고치면 `make backfill-sectors` 로 시트에 반영한다.
+- 규칙에 안 걸리는 ETF 는 산업을 비우고 경고한다. 기타테마로 넣으면 지수 ETF 가 빠져도 알 수 없다.
 - 응답 형식은 moneyflow 저장소의 `backend/internal/stock/classification.go` 와 함께 바꾼다.
 
 **internal/parser** (`parser.go`, `mirae.go`, `hankook.go`, `registry.go`):
@@ -122,11 +122,8 @@ internal/
 - taxonomy 밖 값이나 섹터가 빈 거래는 **미분류**로 따로 표시한다(임의로 다른 칸에 넣지 않는다).
   미분류 종목명과 `매도수량 > 매수수량` 종목은 실행 로그에 경고로 남는다
 
-**internal/sector** (`classifier.go`):
-- OpenAI(go-openai) 섹터 분류 + JSON 캐시(`config/sector_cache.json`). `STOCK_DATA_OPENAI_API_KEY` 있을 때만 활성
-
 **internal/config** (`config.go`):
-- `config.yaml` + env(`GOOGLE_SPREADSHEET_ID`, `SERVICE_ACCOUNT_PATH`, `STOCK_DATA_OPENAI_API_KEY`) 로드
+- `config.yaml` + env(`GOOGLE_SPREADSHEET_ID`, `SERVICE_ACCOUNT_PATH`) 로드
 
 ## Configuration
 
@@ -145,11 +142,10 @@ logging:
 **Environment Variables** (optional override):
 - `GOOGLE_SPREADSHEET_ID`: 스프레드시트 ID
 - `SERVICE_ACCOUNT_PATH`: 서비스 계정 키 파일 경로
-- `STOCK_DATA_OPENAI_API_KEY`: OpenAI 키(국내·해외 ETF 산업 분류 + 대시보드 섹터 분류). 없으면 해당 기능 비활성(ETF 는 섹터="ETF", 산업=공란)
 
 **종목 섹터/산업** (`config.yaml`):
 - `moneyflow.base_url`: 종목 분류를 묻는 서버. 생략하면 운영 주소
-- `stock_categories`: moneyflow 에 없는 종목의 섹터/산업(`code`, `currency`, `sector`, `industry`). ETF 의 `industry` 는 `etfclass.Categories` 중 하나여야 하고, 아니면 시작할 때 오류로 멈춘다
+- `stock_categories`: moneyflow 에 없는 종목이나 이름으로 종류를 알 수 없는 ETF 의 섹터/산업(`code`, `currency`, `sector`, `industry`). ETF 의 `industry` 는 `etfclass.Categories` 중 하나여야 하고, 아니면 시작할 때 오류로 멈춘다
 
 ### Google Sheets Setup
 
@@ -223,7 +219,6 @@ input/
 ### 실행 흐름 (cmd/atj)
 - `context.Context` 를 모든 Sheets 호출에 전달. Sheets 작업은 순차 + 배치(레이트리밋 최소화)
 - 진입점: `cmd/atj/main.go` → scan → 파일별 처리(파서감지/파싱/코드보강/중복필터/삽입) → 대시보드 갱신
-- `STOCK_DATA_OPENAI_API_KEY` 설정 시에만 섹터 분류 활성
 
 ### Duplicate Detection
 `(date, trade_type, stock_name, quantity, price)` 5-tuple로 중복 판별
@@ -278,7 +273,7 @@ CSV 헤더가 지원되는 형식과 일치하지 않음. `--log-level DEBUG`로
 - `moneyflow 조회 실패`: 서버가 꺼졌거나 주소가 틀렸다
 - `moneyflow 에 없는 시장의 종목`·`moneyflow 에 없는 종목`: `config.yaml` 의 `stock_categories` 에 추가한다
 - `moneyflow 에 업종이 아직 없어`: moneyflow 가 수집하면 채워진다
-- ETF 의 산업만 비었다: `STOCK_DATA_OPENAI_API_KEY` 가 없거나 분류가 실패했다
+- `이름으로 ETF 종류를 정하지 못해`: `stock_categories` 에 적거나, 비슷한 ETF 가 더 있으면 `internal/etfclass` 에 규칙을 더한다
 
 ### 대시보드 "지수 vs 나머지" 에 미분류가 크게 잡힌다
 분류가 빠진 금액이다. 실행 로그의 `지수 분류 미분류 종목` 경고에 상위 종목명과 금액이 찍힌다.

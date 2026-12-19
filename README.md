@@ -16,7 +16,7 @@
 - **섹터/산업 열**: 국내·미국 종목은 moneyflow API 에서 조회해 자동 표기, ETF 는 종목명으로 분류 (그 밖의 시장은 `config.yaml` 의 `stock_categories` 에 직접 기입)
 - **중복 방지**: (날짜, 매매유형, 종목명, 수량, 단가) 5-tuple 기반 중복 감지
 - **대시보드**: 포트폴리오 요약, 월별 성과, 종목별 현황, 투자 지표, 매매 인사이트, 차트 자동 생성
-- **섹터 분류**: OpenAI 기반 종목 섹터 자동 분류 및 투자비중 분석
+- **섹터 비중**: 나라별 섹터 비중과 지수·나머지 투자 비중 집계
 - **다중 계좌 지원**: 주식, ISA, IRP, 연금저축 등 여러 계좌 동시 관리
 - **국내외 거래 지원**: 국내 주식/ETF 및 해외 주식/ETF (다중 통화 지원)
 
@@ -24,7 +24,6 @@
 
 - Go 1.25 이상
 - Google Sheets API 접근 권한
-- (선택) OpenAI API 키 (섹터 분류용)
 
 ## 설치
 
@@ -62,7 +61,6 @@ logging:
 |--------|------|
 | `GOOGLE_SPREADSHEET_ID` | Google Sheets 문서 ID |
 | `SERVICE_ACCOUNT_PATH` | 서비스 계정 키 파일 경로 |
-| `STOCK_DATA_OPENAI_API_KEY` | OpenAI API 키 (ETF 산업 분류·대시보드 섹터집계용, 선택) |
 
 ## 사용 방법
 
@@ -114,11 +112,10 @@ auto-trading-journal/
 │   ├── symbol/            # KRX 종목 마스터 → 종목코드 보강
 │   ├── moneyflow/         # moneyflow API 클라이언트
 │   ├── stockcat/          # 거래 종목의 섹터/산업 결정
-│   ├── etfclass/          # ETF 분류 체계 + OpenAI 분류기
+│   ├── etfclass/          # ETF 분류 체계 + 종목명 분류 규칙
 │   ├── sheets/            # Google Sheets API v4 래퍼
 │   ├── writer/            # 시트 생성/중복필터/삽입/읽기
-│   ├── summary/           # 대시보드 생성 (요약/지표/인사이트/추이/차트)
-│   └── sector/            # OpenAI 섹터 분류
+│   └── summary/           # 대시보드 생성 (요약/지표/인사이트/추이/차트)
 ├── config/                # config.yaml, 분류 캐시(json)
 ├── testdata/              # 테스트 픽스처
 ├── input/                 # CSV 입력 (gitignore)
@@ -144,7 +141,7 @@ auto-trading-journal/
 | 포트폴리오 요약 | 총 매수/매도 금액, 실현손익, 수익률, 승률 |
 | 월별 성과 | 연월별 매수/매도 건수, 금액, 실현손익 |
 | 종목별 현황 | 종목별 매수/매도 수량, 금액, 손익, 투자비중 |
-| 투자 지표 | 계좌별/통화별/섹터별 투자비중, 수익/손실 Top 10 |
+| 투자 지표 | 계좌별/통화별 투자비중, 수익/손실 Top 10 |
 | 매매 인사이트 | 연승/연패, 요일별 통계, 매매 빈도 |
 | 차트 | 월별 손익 추이, 승률·수익률, 손익비, 매수/매도 추이, 계좌별 비중 |
 

@@ -26,22 +26,10 @@ const (
 	chartRowSpacing   = 20 // 차트 간 행 간격
 )
 
-// SectorStock 은 섹터 분류 입력 단위. (Task 20 internal/sector 가 사용)
-type SectorStock struct {
-	Name, Code, Currency string
-}
-
-// SectorClassifier 는 종목을 섹터로 분류한다(Task 20 internal/sector 가 구현).
-// Generator 가 sector 패키지에 빌드 의존하지 않도록 인터페이스로 분리한다.
-type SectorClassifier interface {
-	Classify(ctx context.Context, stocks []SectorStock) (map[string]string, error)
-}
-
 // Generator 는 대시보드 시트 생성기. (Python SummaryGenerator)
 type Generator struct {
 	client *sheets.Client
 	writer *writer.Writer
-	sc     SectorClassifier // nil 가능
 
 	// 차트/포맷 수집 상태.
 	dashboardSheetID int64
@@ -60,10 +48,10 @@ type rowRange struct {
 	ok         bool
 }
 
-// New 는 Generator 를 생성한다. sc 는 nil 일 수 있다.
+// New 는 Generator 를 생성한다.
 // (Python SummaryGenerator.__init__)
-func New(client *sheets.Client, w *writer.Writer, sc SectorClassifier) *Generator {
-	return &Generator{client: client, writer: w, sc: sc}
+func New(client *sheets.Client, w *writer.Writer) *Generator {
+	return &Generator{client: client, writer: w}
 }
 
 // GenerateAll 은 대시보드 시트를 초기화 후 재작성한다. (Python generate_all)
