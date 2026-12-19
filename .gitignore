@@ -26,7 +26,6 @@ tmp/
 config/config.local.toml
 config/config.yaml
 config/config.local.yaml
-config/sector_cache.json
 config/stock_category_cache.json
 
 # 환경변수 파일

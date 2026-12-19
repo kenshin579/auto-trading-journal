@@ -13,11 +13,9 @@ import (
 	"strings"
 
 	"github.com/kenshin579/auto-trading-journal/internal/config"
-	"github.com/kenshin579/auto-trading-journal/internal/etfclass"
 	"github.com/kenshin579/auto-trading-journal/internal/model"
 	"github.com/kenshin579/auto-trading-journal/internal/moneyflow"
 	"github.com/kenshin579/auto-trading-journal/internal/parser"
-	"github.com/kenshin579/auto-trading-journal/internal/sector"
 	"github.com/kenshin579/auto-trading-journal/internal/sheets"
 	"github.com/kenshin579/auto-trading-journal/internal/stockcat"
 	"github.com/kenshin579/auto-trading-journal/internal/summary"
@@ -160,18 +158,7 @@ func newProcessor(ctx context.Context, dryRun bool, cfg *config.Config) (*proces
 	}
 	w := writer.New(client)
 
-	// OpenAI 섹터 분류 (optional). nil 가능.
-	var sc summary.SectorClassifier
-	if cfg.OpenAIAPIKey() != "" {
-		sc = sector.New(cfg.OpenAIAPIKey(), cfg.OpenAI.Model, cfg.OpenAI.SectorCacheFile)
-		slog.Info("OpenAI 섹터 분류 활성화")
-	} else {
-		slog.Info("STOCK_DATA_OPENAI_API_KEY 미설정 → 섹터 분류 비활성화")
-	}
-
-	// 거래 행의 섹터/산업. ETF 의 산업은 종목명을 OpenAI 로 분류한다(키 없으면 빈 값).
-	categories, err := stockcat.New(moneyflow.New(cfg.Moneyflow.BaseURL),
-		etfclass.New(cfg.OpenAIAPIKey(), cfg.OpenAI.Model), cfg.StockCategories, categoryCachePath)
+	categories, err := stockcat.New(moneyflow.New(cfg.Moneyflow.BaseURL), cfg.StockCategories, categoryCachePath)
 	if err != nil {
 		return nil, err
 	}
@@ -180,7 +167,7 @@ func newProcessor(ctx context.Context, dryRun bool, cfg *config.Config) (*proces
 		dryRun:     dryRun,
 		client:     client,
 		writer:     w,
-		summary:    summary.New(client, w, sc),
+		summary:    summary.New(client, w),
 		symbolRes:  symbol.New(),
 		categories: categories,
 	}, nil

@@ -3,7 +3,7 @@
 //
 // 표기:
 //   - 일반 종목 — moneyflow 값 그대로(국내 한글 업종, 미국 영문 섹터/산업)
-//   - ETF       — 섹터="ETF", 산업=종목명을 OpenAI 로 분류한 etfclass taxonomy 카테고리
+//   - ETF       — 섹터="ETF", 산업=종목명으로 정한 카테고리(etfclass.Classify)
 //
 // 확정된 값만 캐시 파일에 남긴다. 조회 실패·없는 종목·빈 업종은 남기지 않아 다음 실행에 다시 묻는다.
 package stockcat
@@ -24,11 +24,11 @@ import (
 	"github.com/kenshin579/auto-trading-journal/internal/moneyflow"
 )
 
-// cacheVersion 은 캐시 스키마·ETF taxonomy 버전. 올리면 이전 항목은 없는 것으로 보고 다시 조회한다.
-const cacheVersion = 1
+// cacheVersion 은 캐시 스키마 버전. 올리면 이전 항목은 없는 것으로 보고 다시 조회한다.
+const cacheVersion = 2
 
 // Item 은 분류를 물을 종목. 국내 종목의 Currency 는 "KRW" 다.
-// Name 은 ETF 분류에 쓰는 이름이고, 비면 moneyflow 가 준 이름을 쓴다.
+// Name 은 ETF 종류를 정할 때 먼저 보는 이름이다. 비었거나 이것으로 못 정하면 moneyflow 가 준 이름을 본다.
 type Item struct {
 	Code     string
 	Name     string
@@ -54,31 +54,33 @@ type Source interface {
 	Classifications(ctx context.Context, symbols []string) (map[string]moneyflow.Classification, error)
 }
 
+// entry 는 moneyflow 에서 확인한 값. ETF 는 산업 대신 이름을 남긴다 — 분류 결과를 남기면
+// etfclass 의 규칙을 고쳐도 옛 결과가 계속 나온다.
 type entry struct {
-	Sector   string `json:"sector"`
-	Industry string `json:"industry"`
-	Version  int    `json:"v"`
+	Sector   string   `json:"sector"`
+	Industry string   `json:"industry,omitempty"`
+	ETFNames []string `json:"etf_names,omitempty"`
+	Version  int      `json:"v"`
 }
 
 type overrideKey struct{ code, currency string }
 
 // Resolver 는 종목 분류기. 동시에 쓰지 않는다.
 type Resolver struct {
-	src         Source
-	classifyETF etfclass.Classifier // nil 이면 ETF 산업은 빈 값
-	overrides   map[overrideKey]Category
-	cachePath   string
-	cache       map[string]entry
-	unresolved  map[string]Category // 이번 실행에서 확정하지 못한 종목 → 돌려줄 값. 다시 묻지 않는다
-	warned      map[string]bool     // 종목마다 한 번만 경고한다
-	dirty       bool
+	src        Source
+	overrides  map[overrideKey]Category
+	cachePath  string
+	cache      map[string]entry
+	unresolved map[string]bool // 이번 실행에서 확정하지 못한 종목. 다시 묻지 않는다
+	warned     map[string]bool // 종목마다 한 번만 경고한다
+	dirty      bool
 }
 
-func New(src Source, classify etfclass.Classifier, overrides []Override, cachePath string) (*Resolver, error) {
+func New(src Source, overrides []Override, cachePath string) (*Resolver, error) {
 	r := &Resolver{
-		src: src, classifyETF: classify, cachePath: cachePath,
+		src: src, cachePath: cachePath,
 		overrides: map[overrideKey]Category{}, cache: map[string]entry{},
-		unresolved: map[string]Category{}, warned: map[string]bool{},
+		unresolved: map[string]bool{}, warned: map[string]bool{},
 	}
 	for _, o := range overrides {
 		if o.Code == "" || o.Currency == "" || o.Sector == "" {
@@ -143,10 +145,17 @@ func (r *Resolver) lookup(it Item) Category {
 		r.warnOnce(it, "moneyflow 에 없는 시장의 종목이라 섹터/산업을 비운다 — config.yaml 의 stock_categories 에 추가할 것")
 		return Category{}
 	}
-	if e, ok := r.cache[it.Code]; ok {
+	e := r.cache[it.Code]
+	if e.Sector != etfclass.SectorETF {
 		return Category{e.Sector, e.Industry}
 	}
-	return r.unresolved[it.Code]
+	for _, name := range append([]string{it.Name}, e.ETFNames...) {
+		if category := etfclass.Classify(name); category != "" {
+			return Category{e.Sector, category}
+		}
+	}
+	r.warnOnce(it, "이름으로 ETF 종류를 정하지 못해 산업을 비운다 — config.yaml 의 stock_categories 에 추가할 것", "etf_names", e.ETFNames)
+	return Category{Sector: e.Sector}
 }
 
 // fetchMissing 은 캐시에 없는 종목을 묶어서 조회한다.
@@ -160,13 +169,13 @@ func (r *Resolver) fetchMissing(ctx context.Context, items []Item) {
 		if _, ok := r.cache[it.Code]; ok {
 			continue
 		}
-		if _, ok := r.unresolved[it.Code]; ok {
+		if r.unresolved[it.Code] {
 			continue
 		}
 		seen[it.Code] = true
 		if len(it.Code) > maxSymbolLen || !symbolPattern.MatchString(it.Code) {
 			r.warnOnce(it, "종목코드 형식이 아니라 섹터/산업을 비운다")
-			r.unresolved[it.Code] = Category{}
+			r.unresolved[it.Code] = true
 			continue
 		}
 		missing = append(missing, it)
@@ -184,7 +193,7 @@ func (r *Resolver) fetchMissing(ctx context.Context, items []Item) {
 			slog.Warn("moneyflow 조회 실패 — 캐시에 없는 종목의 섹터/산업을 비운다(다음 실행에 재시도)",
 				"종목수", len(missing), "err", err)
 			for _, it := range missing {
-				r.unresolved[it.Code] = Category{}
+				r.unresolved[it.Code] = true
 			}
 			return
 		}
@@ -200,51 +209,37 @@ func (r *Resolver) settle(it Item, found map[string]moneyflow.Classification) {
 	info, ok := found[it.Code]
 	if !ok {
 		r.warnOnce(it, "moneyflow 에 없는 종목이라 섹터/산업을 비운다")
-		r.unresolved[it.Code] = Category{}
+		r.unresolved[it.Code] = true
 		return
 	}
 	if !info.IsETF() {
 		if info.Sector == "" {
 			r.warnOnce(it, "moneyflow 에 업종이 아직 없어 비운다")
-			r.unresolved[it.Code] = Category{}
+			r.unresolved[it.Code] = true
 			return
 		}
-		r.store(it.Code, Category{info.Sector, info.Industry})
+		r.store(it.Code, entry{Sector: info.Sector, Industry: info.Industry})
 		return
 	}
 
-	if r.classifyETF == nil { // OpenAI 키 미설정
-		r.unresolved[it.Code] = Category{Sector: etfclass.SectorETF}
-		return
-	}
-	name := it.Name
-	for _, alt := range []string{info.CorpName, info.Name, it.Code} {
-		if name == "" {
-			name = alt
-		}
-	}
-	category, err := r.classifyETF(name)
-	if err != nil || category == "" {
-		// ETF 인 것은 확실하니 섹터는 채운다. 캐시하면 산업이 영영 빈칸으로 굳으므로 남기지 않는다.
-		slog.Warn("ETF 산업 분류 실패 — 산업을 비운다(다음 실행에 재시도)", "code", it.Code, "name", name, "err", err)
-		r.unresolved[it.Code] = Category{Sector: etfclass.SectorETF}
-		return
-	}
-	r.store(it.Code, Category{etfclass.SectorETF, category})
+	// 정식 영문 이름을 먼저 둔다. 짧은 이름(name)은 다른 펀드의 이름이 들어 있는 경우가 있다.
+	names := slices.DeleteFunc([]string{info.CorpName, info.Name}, func(s string) bool { return s == "" })
+	r.store(it.Code, entry{Sector: etfclass.SectorETF, ETFNames: names})
 }
 
-func (r *Resolver) store(code string, c Category) {
-	r.cache[code] = entry{Sector: c.Sector, Industry: c.Industry, Version: cacheVersion}
+func (r *Resolver) store(code string, e entry) {
+	e.Version = cacheVersion
+	r.cache[code] = e
 	r.dirty = true
 }
 
-func (r *Resolver) warnOnce(it Item, msg string) {
+func (r *Resolver) warnOnce(it Item, msg string, args ...any) {
 	key := it.Code + "|" + it.Currency
 	if r.warned[key] {
 		return
 	}
 	r.warned[key] = true
-	slog.Warn(msg, "code", it.Code, "currency", it.Currency, "name", it.Name)
+	slog.Warn(msg, append([]any{"code", it.Code, "currency", it.Currency, "name", it.Name}, args...)...)
 }
 
 // Save 는 새로 확정된 값이 있으면 캐시 파일을 쓴다.

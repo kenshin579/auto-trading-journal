@@ -67,7 +67,7 @@ func newFakeGenerator(t *testing.T, f *fakeValuesServer) *Generator {
 	t.Cleanup(srv.Close)
 	c, err := sheets.NewWithEndpoint(context.Background(), "test-sheet", srv.URL)
 	require.NoError(t, err)
-	g := New(c, nil, nil) // writer/분류기는 이 경로에서 쓰이지 않는다
+	g := New(c, nil) // writer 는 이 경로에서 쓰이지 않는다
 	g.dashboardSheetID = 7
 	return g
 }
