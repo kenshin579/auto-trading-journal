@@ -204,7 +204,7 @@ input/
 
 3. **After completing work, create PR via `gh` CLI** (not GitHub MCP):
    ```bash
-   gh pr create --assignee kenshin579 --title "type: 작업 요약" --body "$(cat <<'EOF'
+   gh pr create --title "type: 작업 요약" --body "$(cat <<'EOF'
    ## Summary
    - 변경 사항
 
