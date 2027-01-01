@@ -57,6 +57,7 @@ func New(client *sheets.Client, w *writer.Writer) *Generator {
 // GenerateAll 은 대시보드 시트를 초기화 후 재작성한다. (Python generate_all)
 func (g *Generator) GenerateAll(ctx context.Context, trades []model.Trade) error {
 	g.pendingRequests = nil
+	trades = unifyStockNames(trades)
 	if err := g.EnsureDashboardSheet(ctx); err != nil {
 		return err
 	}

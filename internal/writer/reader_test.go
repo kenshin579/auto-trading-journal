@@ -68,3 +68,14 @@ func TestHeadersEqual(t *testing.T) {
 	assert.False(t, headersEqual(DomesticHeaders, ForeignHeaders))
 	assert.False(t, headersEqual(DomesticHeaders, OldDomesticHeadersV1))
 }
+
+// 숫자로 저장돼 앞 0 이 잘린 국내 코드는 6자리로 복원하고, 해외 코드는 그대로 둔다.
+func TestRowToTrade_PadsDomesticCodeOnly(t *testing.T) {
+	domestic := []interface{}{"2026-12-22", "매수", float64(86790), "하나금융지주", "금융", "기타 금융업",
+		1.0, 110300.0, 110300.0, 0.0, 0.0, 0.0}
+	assert.Equal(t, "086790", rowToTrade(domestic, false, "미래에셋증권_ISA").StockCode)
+
+	foreign := []interface{}{"2026-12-22", "매수", "JPY", float64(1321), "NOMURA NIKKEI 225", "ETF", "일본주식",
+		1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0}
+	assert.Equal(t, "1321", rowToTrade(foreign, true, "미래에셋증권_해외주식1").StockCode)
+}
