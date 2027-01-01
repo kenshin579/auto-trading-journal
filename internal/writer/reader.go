@@ -175,7 +175,7 @@ func rowToTrade(row []interface{}, isForeign bool, account string) model.Trade {
 			Date:         date,
 			TradeType:    getStr(row, 1),
 			Currency:     getStr(row, 2),
-			StockCode:    getCode(row, 3),
+			StockCode:    getCode(row, 3), // 일본 종목은 4자리라 앞 0 을 채우지 않는다
 			StockName:    getStr(row, 4),
 			Sector:       getStr(row, 5),
 			Industry:     getStr(row, 6),
@@ -198,7 +198,7 @@ func rowToTrade(row []interface{}, isForeign bool, account string) model.Trade {
 	return model.Trade{
 		Date:         date,
 		TradeType:    getStr(row, 1),
-		StockCode:    getCode(row, 2),
+		StockCode:    padStockCode(getCode(row, 2)),
 		StockName:    getStr(row, 3),
 		Sector:       getStr(row, 4),
 		Industry:     getStr(row, 5),
@@ -253,7 +253,8 @@ func getStr(row []interface{}, i int) string {
 }
 
 // getCode 는 종목코드를 추출한다: 문자열 우선, 숫자로 저장된 경우도 보강.
-// (Python _get_code) 앞 0 이 있던 코드는 숫자 저장 시점에 잘렸으므로 복구 불가.
+// (Python _get_code) 숫자로 저장되며 잘린 앞 0 은 여기서 알 수 없다. 국내 코드는 호출부가
+// padStockCode 로 복원한다.
 func getCode(row []interface{}, i int) string {
 	if i < 0 || i >= len(row) {
 		return ""

@@ -154,6 +154,7 @@ func buildNumberFormatRequests(sheetID int64, columnFormats []ColumnFormat, star
 
 // buildTextFormatRequests 는 지정 컬럼을 TEXT("@") 포맷으로 만드는 repeatCell 요청을
 // 생성한다. (Python build_text_format_requests) col 은 1-based; col<=0 이면 nil 반환.
+// endRow 가 -1 이면 시트 끝까지 적용한다.
 func buildTextFormatRequests(sheetID int64, col int, startRow, endRow int) []*gsheets.Request {
 	if col <= 0 {
 		return nil
@@ -486,8 +487,9 @@ func (c *Client) ApplySheetFormattingBatch(
 		},
 	}
 
-	// 종목코드 등 텍스트로 다뤄야 하는 컬럼을 TEXT 포맷으로 (헤더 제외, 2행~).
-	requests = append(requests, buildTextFormatRequests(sheetID, textFormatCol, 2, clearBgEndRow)...)
+	// 종목코드 등 텍스트로 다뤄야 하는 컬럼을 TEXT 포맷으로 (헤더 제외, 2행~시트 끝).
+	// 행 수를 제한하면 그 아래에 넣는 코드가 숫자로 바뀌어 앞 0 이 사라진다.
+	requests = append(requests, buildTextFormatRequests(sheetID, textFormatCol, 2, -1)...)
 
 	if err := c.batchUpdate(ctx, requests); err != nil {
 		return fmt.Errorf("시트 포맷팅 일괄 적용 실패 (%s): %w", sheetName, err)
